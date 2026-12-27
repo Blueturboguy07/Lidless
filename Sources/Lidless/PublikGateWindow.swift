@@ -14,7 +14,8 @@ import SwiftUI
     @Published var screen: Publik.Screen?
     private var pick: CheckedContinuation<String?, Never>?
     func show(_ s: Publik.Screen) async -> String? {
-        await withTaskCancellationHandler { await withCheckedContinuation { c in pick?.resume(returning: nil); screen = s; pick = c } }
+        if s.id == "unreachable" { PublikReport.message(s.body) }
+        return await withTaskCancellationHandler { await withCheckedContinuation { c in pick?.resume(returning: nil); screen = s; pick = c } }
         onCancel: { Task { @MainActor in self.press(nil) } }
     }
     func press(_ action: String?) { pick?.resume(returning: action); pick = nil; if action == nil { screen = nil } }
@@ -30,6 +31,7 @@ struct PublikGateView: View {
             if let screen = model.screen {
                 Text(screen.title)
                     .font(.title2.weight(.semibold))
+                    .padding(.trailing, 44) // room for the bug button
                 Text(screen.body)
                     .font(.body)
                     .fixedSize(horizontal: false, vertical: true)
@@ -56,6 +58,7 @@ struct PublikGateView: View {
         }
         .padding(24)
         .frame(width: 440, alignment: .leading)
+        .publikBugButton()
     }
 }
 

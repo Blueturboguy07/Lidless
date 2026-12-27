@@ -24,6 +24,7 @@ struct OnboardingView: View {
                 .padding(.vertical, 16)
         }
         .frame(width: 460, height: 560)
+        .publikBugButton()
     }
 
     // MARK: Steps

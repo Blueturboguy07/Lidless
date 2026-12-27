@@ -12,7 +12,9 @@ final class AppState: ObservableObject {
     /// popover status strip (icon + "Battery 74%").
     @Published var batteryPercent = 0
     @Published var batteryOnAC = false
-    @Published var lastError: String?
+    @Published var lastError: String? {
+        didSet { if let lastError { PublikReport.message(lastError) } }
+    }
 
     /// Explains a toggle that moved by itself. Its own channel, so an external
     /// change and a safety pause can both be on screen at once.
@@ -20,7 +22,9 @@ final class AppState: ObservableObject {
 
     /// Transient status of a write we haven't been able to confirm. Also its own
     /// channel, so clearing it can't disturb `lastError`.
-    @Published var verificationNotice: String?
+    @Published var verificationNotice: String? {
+        didSet { if let verificationNotice { PublikReport.message(verificationNotice) } }
+    }
 
     /// True when using the privileged helper; false when on the M1 admin-prompt fallback.
     @Published var usingHelper = false
@@ -129,6 +133,16 @@ final class AppState: ObservableObject {
     private var hotKey: HotKeyManager?
 
     init() {
+        PublikReport.installKey = { Publik.readCredential()?.key }
+        // The menu bar panel does not close by itself when the report page opens.
+        PublikReport.willPresent = {
+            guard NSApp.windows.contains(where: { MenuBarExtraPanel.isPanelWindow(className: $0.className) && $0.isVisible }) else { return }
+            MenuBarExtraPanel.dismiss()
+        }
+        #if DEBUG
+        // Tests only: the report goes to the same test server as the sign-in (PUBLIK_ORIGIN).
+        PublikReport.address = URL(string: "\(Publik.origin)/api/report")!
+        #endif
         settings = store.load()
         armed = store.loadArmed()
         autoOffMinutes = store.loadAutoOffMinutes()
@@ -213,6 +227,7 @@ final class AppState: ObservableObject {
     /// exits, so no window is shown in that mode.
     private func runThePublikGate() {
         if ProcessInfo.processInfo.environment["PUBLIK_SELF_TEST"] == nil {
+            PublikReport.page("Sign in")
             publikGate.show()
         }
         let gate = publikGate
@@ -230,6 +245,7 @@ final class AppState: ObservableObject {
 
     /// Brings the Sign in with publik window back (the popover's button).
     func showPublikGate() {
+        PublikReport.page("Sign in")
         publikGate.show()
     }
 
@@ -238,6 +254,7 @@ final class AppState: ObservableObject {
     /// Present the first-run setup window (also reachable from Settings).
     func showOnboarding() {
         onboardingActive = true
+        PublikReport.page("Setup guide")
         onboarding.show()
     }
 
@@ -254,6 +271,7 @@ final class AppState: ObservableObject {
 
     /// Present the Settings window from the menu-bar popover.
     func showSettings() {
+        PublikReport.page("Settings")
         settingsWindow.show()
     }
 
