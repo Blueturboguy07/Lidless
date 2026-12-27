@@ -15,6 +15,20 @@ struct SettingsView: View {
     private let upstreamURL = URL(string: "https://github.com/nghialuong/Lidless")!
 
     var body: some View {
+        VStack(spacing: 0) {
+            // Its own row: over the form, the button would cover the first card.
+            HStack {
+                Spacer()
+                BugButton()
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            form
+        }
+        .frame(width: Self.preferredSize.width, height: Self.preferredSize.height)
+    }
+
+    private var form: some View {
         Form {
             Section("General") {
                 Toggle("Launch at login", isOn: Binding(
@@ -88,6 +102,5 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: Self.preferredSize.width, height: Self.preferredSize.height)
     }
 }

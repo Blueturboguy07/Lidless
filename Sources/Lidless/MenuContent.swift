@@ -15,15 +15,15 @@ struct MenuContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             PopoverHeader()
-                .padding(.horizontal, hInset)
-                .padding(.top, 18)
+                .padding(.leading, hInset)
+                .padding(.trailing, 16)
+                .padding(.top, 9)
 
             Text("Keep your Mac awake when the lid is closed.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, hInset)
-                .padding(.top, 8)
 
             if state.publikSignedIn {
                 signedInContent
@@ -37,7 +37,10 @@ struct MenuContent: View {
         .frame(width: 360)
         // The popover is the moment the user actually looks at the toggle, so
         // it's the moment it most needs to be true.
-        .onAppear { state.refreshState() }
+        .onAppear {
+            PublikReport.page("Menu")
+            state.refreshState()
+        }
     }
 
     /// The popover's controls, shown once the person is signed in to publik.
@@ -194,12 +197,13 @@ private struct PopoverHeader: View {
     @EnvironmentObject var state: AppState
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
+        HStack {
             Text("Lidless").font(.headline)
             Spacer()
             Text("v\(state.appVersion)")
                 .font(.callout)
                 .foregroundStyle(.secondary)
+            BugButton()
         }
     }
 }
