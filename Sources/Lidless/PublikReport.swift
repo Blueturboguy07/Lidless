@@ -465,6 +465,7 @@ struct BugButton: View {
                 .frame(width: size, height: size)
                 .background(Circle().fill(surface).opacity(circle)).overlay(Circle().strokeBorder(ink.opacity(0.15 * circle)))
                 .frame(minWidth: touch, minHeight: touch).contentShape(Rectangle())
+                .fixedSize() // a tight column (the menu bar panel) must not squeeze it to the height of a text line
         }
         .buttonStyle(.plain).accessibilityLabel("Report a Bug")
         #if os(macOS)
