@@ -135,7 +135,10 @@ final class AppState: ObservableObject {
     init() {
         PublikReport.installKey = { Publik.readCredential()?.key }
         // The menu bar panel does not close by itself when the report page opens.
-        PublikReport.willPresent = { MenuBarExtraPanel.dismiss() }
+        PublikReport.willPresent = {
+            guard NSApp.windows.contains(where: { MenuBarExtraPanel.isPanelWindow(className: $0.className) && $0.isVisible }) else { return }
+            MenuBarExtraPanel.dismiss()
+        }
         #if DEBUG
         // Tests only: the report goes to the same test server as the sign-in (PUBLIK_ORIGIN).
         PublikReport.address = URL(string: "\(Publik.origin)/api/report")!
