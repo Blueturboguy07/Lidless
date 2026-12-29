@@ -192,6 +192,7 @@ import PhotosUI
 
     /// Shows the page: a sheet on the front window, or a window of its own (menu bar app, small window, no window).
     static func present() {
+        if stepPage != nil { return closeStep(send: true) } // from a menu, while the step is open
         willPresent()
         NSApp.activate(ignoringOtherApps: true)
         if let window, window.isVisible {
@@ -231,39 +232,67 @@ import PhotosUI
         window = nil
     }
 
-    private static var stepPage: NSWindow?, clicks: Any?
+    private static var stepPage: ReportWindow?, clicks: Any?
 
-    /// The step for an AppKit app, one time: call it when the app has shown its first main window. It waits until the window has no sheet.
+    /// The step for an AppKit app, one time: call it when the app has shown its first main window. It waits until the window is in front, has no sheet,
+    /// and the person does nothing.
     /// A menu bar app gives nil when its panel opens: the step is a window of its own. A SwiftUI app uses `.publikFeedbackStep()`.
     static func showStepOnce(in window: NSWindow?) {
         let none = window == nil
         Task { [weak window] in await waitForStep { none || window != nil ? openStep(on: window) : nil } }
     }
 
-    /// The front window of a SwiftUI app, or nil for a menu bar app.
+    /// The front window of a SwiftUI app, or nil for a menu bar app. An app with a Dock icon and no window on the screen waits for its window.
     fileprivate static func openStep() -> Bool {
-        openStep(on: NSApp.orderedWindows.first { $0.isVisible && $0.canBecomeMain && $0.styleMask.contains(.titled) && !($0 is ReportWindow) })
+        let parent = NSApp.orderedWindows.first { $0.isVisible && $0.canBecomeMain && $0.styleMask.contains(.titled) && !($0 is ReportWindow) }
+        return parent == nil && NSApp.activationPolicy() == .regular ? false : openStep(on: parent)
     }
     private static func openStep(on parent: NSWindow?) -> Bool {
-        if stepPage != nil || window?.isVisible == true || NSApp.modalWindow != nil { return false }
-        if let parent, !parent.isVisible || parent.attachedSheet != nil { return false }
-        let page = ReportWindow(contentViewController: NSHostingController(rootView: FeedbackStep { closeStep(send: $0) }))
-        page.styleMask = [.titled]
+        if stepPage != nil || window?.isVisible == true || NSApp.modalWindow != nil || !isQuiet(parent) { return false }
+        if let parent, !parent.isVisible || !parent.isKeyWindow || parent.attachedSheet != nil { return false }
+        let page = ReportWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+        let view = StepBox(rootView: FeedbackStep { closeStep(send: $0) })
+        page.contentView = view
+        page.setContentSize(view.fittingSize)
+        page.opened = ProcessInfo.processInfo.systemUptime
+        page.preventsApplicationTerminationWhenModal = false // an open sheet stops Quit, a log out and the start after an update
         page.title = step.title
         page.titleVisibility = .hidden
         page.isReleasedWhenClosed = false
         page.appearance = parent?.effectiveAppearance
         page.escape = { closeStep(send: false) }
         stepPage = page
-        guard let parent, parent.frame.width >= 480 else { front(page); return true }
+        if let ears { NSEvent.removeMonitor(ears) }
+        ears = nil
+        guard let parent, parent.frame.width >= 480 else {
+            NSApp.activate(ignoringOtherApps: true) // the panel of a menu bar app does not bring the app to the front
+            front(page)
+            return true
+        }
         parent.beginSheet(page)
-        // A click on the window behind the card closes it.
-        clicks = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak parent] event in
-            guard let parent, event.window === parent else { return event }
+        // A click on the window behind the card closes it. Not the click that only brings the app back to the front.
+        clicks = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak parent, weak page] event in
+            guard let parent, let page, event.window === parent, event.timestamp > max(page.opened, page.inFront) + ReportWindow.rest else { return event }
             DispatchQueue.main.async { closeStep(send: false) }
             return nil
         }
         return true
+    }
+    private static var ears: Any?, touched = 0.0, typed = 0.0
+    /// False while a menu is open or a mouse button is down, and in the second after a key, a click or a scroll in this app (5 seconds after a key in a text):
+    /// what the person does now is for the app.
+    private static func isQuiet(_ parent: NSWindow?) -> Bool {
+        let now = ProcessInfo.processInfo.systemUptime
+        if ears == nil {
+            touched = now
+            ears = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .leftMouseUp, .rightMouseDown, .scrollWheel]) { event in
+                if event.type == .keyDown { typed = event.timestamp }
+                touched = event.timestamp
+                return event
+            }
+        }
+        if NSEvent.pressedMouseButtons != 0 || RunLoop.main.currentMode == .eventTracking { touched = now }
+        return now - touched > 1 && (now - typed > 5 || !(parent?.firstResponder is NSTextInputClient))
     }
     private static func closeStep(send: Bool) {
         stepSeen()
@@ -353,14 +382,18 @@ import PhotosUI
 
     fileprivate static func openStep() -> Bool { scene?.keyWindow?.rootViewController.map { openStep(on: $0) } ?? false }
     private static func openStep(on page: UIViewController) -> Bool {
-        guard stepPage == nil, page.viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive,
-              page.presentedViewController == nil, !page.isBeingPresented, !page.isBeingDismissed else { return false }
+        guard stepPage == nil, let window = page.viewIfLoaded?.window, window.windowScene?.activationState == .foregroundActive,
+              page.presentedViewController == nil, !page.isBeingPresented, !page.isBeingDismissed, !isWriting(in: window) else { return false }
         let step = StepPage(rootView: FeedbackStep { closeStep(send: $0) })
         step.modalPresentationStyle = page.traitCollection.userInterfaceIdiom == .pad ? .formSheet : .fullScreen
         step.overrideUserInterfaceStyle = page.traitCollection.userInterfaceStyle
         stepPage = step
         page.present(step, animated: true)
         return true
+    }
+    /// The cursor is in a text field.
+    private static func isWriting(in view: UIView) -> Bool {
+        view.isFirstResponder ? view is UITextField || (view as? UITextView)?.isEditable == true : view.subviews.contains(where: isWriting)
     }
     fileprivate static func closeStep(send: Bool) {
         stepSeen()
@@ -435,8 +468,23 @@ final class PublikReportAppDelegate: NSObject, NSApplicationDelegate {
 /// It also takes a dropped picture as the path of the file, so it gives up drag and drop, and the page gets the picture.
 private final class ReportWindow: NSWindow {
     var escape: () -> Void = { PublikReport.close() }
+    /// The step only: when it opened, and when it came to the front the last time.
+    var opened = 0.0, inFront = 0.0
+    static let rest = 0.6
+
+    override func becomeKey() {
+        super.becomeKey()
+        inFront = ProcessInfo.processInfo.systemUptime
+    }
+
+    /// The step does not take a key or a click of its first moment, and not a key that is still down: they are for the app.
+    private func isForTheApp(_ event: NSEvent) -> Bool {
+        guard opened > 0, event.type == .keyDown || event.type == .leftMouseDown else { return false }
+        return event.timestamp < opened + Self.rest || event.type == .keyDown && event.isARepeat
+    }
 
     override func sendEvent(_ event: NSEvent) {
+        if isForTheApp(event) { return }
         let text = firstResponder as? NSTextView
         if text?.isFieldEditor == false { text?.unregisterDraggedTypes() }
         if event.type == .keyDown, text?.hasMarkedText() != true {
@@ -445,6 +493,11 @@ private final class ReportWindow: NSWindow {
         }
         super.sendEvent(event)
     }
+}
+
+/// macOS can refuse to bring a menu bar app to the front. The first click presses the button also then.
+private final class StepBox: NSHostingView<FeedbackStep> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 #else
 /// The page with the keys of a hardware keyboard: Escape closes, Command-Return sends, Return presses Done.
@@ -501,6 +554,7 @@ private final class StepPage: UIHostingController<FeedbackStep> {
         [UIKeyCommand.inputEscape, "\r"].map {
             let key = UIKeyCommand(input: $0, modifierFlags: [], action: #selector(ok))
             key.wantsPriorityOverSystemBehavior = true
+            if #available(iOS 16, *) { key.repeatBehavior = .nonRepeatable } // a key that is still down is for the app
             return key
         }
     }
@@ -554,9 +608,15 @@ final class PublikReportSceneDelegate: NSObject, UIWindowSceneDelegate {
 
     func send() {
         guard ready else { return }
+        let mail = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !mail.isEmpty, mail.range(of: "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$", options: .regularExpression) == nil {
+            let words = String(localized: "Check the email address.")
+            error = words
+            return say(words)
+        }
         (state, error) = (.sending, nil)
         Task {
-            error = await PublikReport.post(text: text, details: details, email: email.trimmingCharacters(in: .whitespaces), pictures: pictures.map(\.jpeg), key: key)
+            error = await PublikReport.post(text: text, details: details, email: mail, pictures: pictures.map(\.jpeg), key: key)
             if error == nil { (text, pictures, state) = ("", [], .sent) } else { state = .writing }
             say(error ?? String(localized: "Report sent"))
         }
@@ -739,7 +799,7 @@ extension View {
             Image(systemName: "checkmark.circle").font(.system(size: 52, weight: .light)).padding(.bottom, 8).accessibilityHidden(true)
             Text("Report sent").font(.title2.weight(.semibold))
             Text("Thank you. It is now with the people who build \(PublikReport.appName).").foregroundColor(.secondary).multilineTextAlignment(.center)
-            if !draft.email.trimmingCharacters(in: .whitespaces).isEmpty { Text("We will respond to you within 24 hours.").foregroundColor(.secondary).multilineTextAlignment(.center) }
+            if !draft.email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { Text("We will respond to you within 24 hours.").foregroundColor(.secondary).multilineTextAlignment(.center) }
         }
         .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
