@@ -41,6 +41,7 @@ struct MenuContent: View {
             PublikReport.page("Menu")
             state.refreshState()
         }
+        .task { await state.showFeedbackStepOnce() }
     }
 
     /// The popover's controls, shown once the person is signed in to publik.

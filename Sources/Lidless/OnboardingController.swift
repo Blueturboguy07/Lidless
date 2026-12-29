@@ -10,6 +10,7 @@ import SwiftUI
 /// Settings window already surfaces.
 @MainActor
 final class OnboardingController {
+    static let title = "Welcome to Lidless"
     private weak var state: AppState?
     private var window: NSWindow?
 
@@ -29,7 +30,7 @@ final class OnboardingController {
             let root = OnboardingView().environmentObject(state)
             let hosting = NSHostingController(rootView: root)
             let win = NSWindow(contentViewController: hosting)
-            win.title = "Welcome to Lidless"
+            win.title = Self.title
             win.styleMask = [.titled, .closable, .fullSizeContentView]
             win.titlebarAppearsTransparent = true
             win.isMovableByWindowBackground = true

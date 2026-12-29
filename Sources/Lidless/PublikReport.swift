@@ -2,9 +2,12 @@
 // No UIViewRepresentable and no UIViewControllerRepresentable here: with Xcode 26 they make the app need SwiftUICore,
 // and an app that needs SwiftUICore closes at its start on iOS 16, iOS 17, macOS 13 and macOS 14.
 import SwiftUI
+import Combine
 import ImageIO
 import UniformTypeIdentifiers
-#if !os(macOS)
+#if os(macOS)
+import AppKit
+#else
 import PhotosUI
 #endif
 
@@ -111,6 +114,34 @@ import PhotosUI
         return String(localized: "publik is not reachable. Check your connection.")
     }
 
+    // MARK: The step "Found a bug? Have an idea?"
+
+    /// The words of the step. An app whose button is not at the top right names the place in `text`: `PublikReport.step.text = "..."` at its start.
+    @MainActor struct StepWords {
+        var title = String(localized: "Found a bug? Have an idea?")
+        var text = String(localized: "Press this button at the top right at any time. Tell us what is broken, what you miss, or what you think of \(PublikReport.appName).")
+        var answer = String(localized: "Leave your email, and we will respond to you within 24 hours.")
+        var send = String(localized: "Send Feedback"), ok = String(localized: "Got It")
+    }
+    static var step = StepWords()
+    private static let stepKey = "publik-feedback-step"
+    private static var stepClosed = false
+
+    /// True until a person closes the step: one time for each install. If the settings cannot be written, one time for each start.
+    static var stepDue: Bool { !stepClosed && !UserDefaults.standard.bool(forKey: stepKey) }
+    static func stepSeen() {
+        stepClosed = true
+        UserDefaults.standard.set(true, forKey: stepKey)
+    }
+
+    /// Waits until `open` finds the page quiet. The page comes to rest first.
+    fileprivate static func waitForStep(_ open: () -> Bool?) async {
+        while stepDue {
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            if Task.isCancelled || open() != false { return }
+        }
+    }
+
     // MARK: Pictures
 
     struct Picture: Identifiable, @unchecked Sendable {
@@ -173,7 +204,13 @@ import PhotosUI
         let page = makeWindow(sheet: parent != nil)
         page.appearance = parent?.effectiveAppearance
         window = page
-        if let parent { return parent.beginSheet(page) }
+        if let parent { parent.beginSheet(page) } else { front(page) }
+    }
+
+    /// Shows a window of its own in the middle of the screen.
+    private static func front(_ page: NSWindow) {
+        // The new window is 1 x 28 until SwiftUI lays it out. Without the real size it is not in the center.
+        if let view = page.contentView { page.setContentSize(view.fittingSize) }
         page.center()
         page.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         page.orderFrontRegardless()
@@ -192,6 +229,48 @@ import PhotosUI
         if let window { window.sheetParent?.endSheet(window) }
         window?.close()
         window = nil
+    }
+
+    private static var stepPage: NSWindow?, clicks: Any?
+
+    /// The step for an AppKit app, one time: call it when the app has shown its first main window. It waits until the window has no sheet.
+    /// A menu bar app gives nil when its panel opens: the step is a window of its own. A SwiftUI app uses `.publikFeedbackStep()`.
+    static func showStepOnce(in window: NSWindow?) {
+        let none = window == nil
+        Task { [weak window] in await waitForStep { none || window != nil ? openStep(on: window) : nil } }
+    }
+
+    /// The front window of a SwiftUI app, or nil for a menu bar app.
+    fileprivate static func openStep() -> Bool {
+        openStep(on: NSApp.orderedWindows.first { $0.isVisible && $0.canBecomeMain && $0.styleMask.contains(.titled) && !($0 is ReportWindow) })
+    }
+    private static func openStep(on parent: NSWindow?) -> Bool {
+        if stepPage != nil || window?.isVisible == true || NSApp.modalWindow != nil { return false }
+        if let parent, !parent.isVisible || parent.attachedSheet != nil { return false }
+        let page = ReportWindow(contentViewController: NSHostingController(rootView: FeedbackStep { closeStep(send: $0) }))
+        page.styleMask = [.titled]
+        page.title = step.title
+        page.titleVisibility = .hidden
+        page.isReleasedWhenClosed = false
+        page.appearance = parent?.effectiveAppearance
+        page.escape = { closeStep(send: false) }
+        stepPage = page
+        guard let parent, parent.frame.width >= 480 else { front(page); return true }
+        parent.beginSheet(page)
+        // A click on the window behind the card closes it.
+        clicks = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak parent] event in
+            guard let parent, event.window === parent else { return event }
+            DispatchQueue.main.async { closeStep(send: false) }
+            return nil
+        }
+        return true
+    }
+    private static func closeStep(send: Bool) {
+        stepSeen()
+        if let clicks { NSEvent.removeMonitor(clicks) }
+        if let stepPage { stepPage.sheetParent?.endSheet(stepPage); stepPage.close() }
+        (stepPage, clicks) = (nil, nil)
+        if send { present() }
     }
 
     fileprivate static func pick() {
@@ -226,6 +305,8 @@ import PhotosUI
     }
     /// Puts the button at the top right of an AppKit view.
     static func addButton(to view: NSView) { pin(NSHostingView(rootView: BugButton()), to: view, right: 16, top: 12) }
+    /// The button for the title bar of an AppKit window (the view of an NSToolbarItem).
+    static func barButton() -> NSView { NSHostingView(rootView: BugButton(bar: true)) }
 
     // MARK: iPhone and iPad
 
@@ -261,6 +342,37 @@ import PhotosUI
     }
 
     static func close() { controller?.presentingViewController?.dismiss(animated: true) }
+
+    private static weak var stepPage: StepPage?
+
+    /// The step for a UIKit app, one time: call it in `viewDidLoad` of the first main page. It waits until the page is in front and nothing lies over it.
+    /// A SwiftUI app uses `.publikFeedbackStep()`.
+    static func showStepOnce(in page: UIViewController) {
+        Task { [weak page] in await waitForStep { page.map { openStep(on: $0) } } }
+    }
+
+    fileprivate static func openStep() -> Bool { scene?.keyWindow?.rootViewController.map { openStep(on: $0) } ?? false }
+    private static func openStep(on page: UIViewController) -> Bool {
+        guard stepPage == nil, page.viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive,
+              page.presentedViewController == nil, !page.isBeingPresented, !page.isBeingDismissed else { return false }
+        let step = StepPage(rootView: FeedbackStep { closeStep(send: $0) })
+        step.modalPresentationStyle = page.traitCollection.userInterfaceIdiom == .pad ? .formSheet : .fullScreen
+        step.overrideUserInterfaceStyle = page.traitCollection.userInterfaceStyle
+        stepPage = step
+        page.present(step, animated: true)
+        return true
+    }
+    fileprivate static func closeStep(send: Bool) {
+        stepSeen()
+        stepPage?.presentingViewController?.dismiss(animated: true) { if send { present() } }
+    }
+    /// For a link or a widget that opens another page: an open step goes away first, not seen, and `then` runs. `ready: false` until then, so the step comes again later.
+    static func stepAside(then: @escaping () -> Void) {
+        guard let page = stepPage, let parent = page.presentingViewController else { return then() }
+        if page.isBeingPresented || page.isBeingDismissed { return DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { stepAside(then: then) } }
+        page.aside = true
+        parent.dismiss(animated: false, completion: then)
+    }
 
     /// The picker runs outside of the app, so it needs no photo permission.
     fileprivate static func pick() {
@@ -322,11 +434,13 @@ final class PublikReportAppDelegate: NSObject, NSApplicationDelegate {
 /// The text field keeps Escape and Tab for itself, but the page must work with the keyboard only.
 /// It also takes a dropped picture as the path of the file, so it gives up drag and drop, and the page gets the picture.
 private final class ReportWindow: NSWindow {
+    var escape: () -> Void = { PublikReport.close() }
+
     override func sendEvent(_ event: NSEvent) {
         let text = firstResponder as? NSTextView
         if text?.isFieldEditor == false { text?.unregisterDraggedTypes() }
         if event.type == .keyDown, text?.hasMarkedText() != true {
-            if event.keyCode == 53 { return PublikReport.close() }
+            if event.keyCode == 53 { return escape() }
             if event.keyCode == 48, text?.isFieldEditor == false { return event.modifierFlags.contains(.shift) ? selectPreviousKeyView(nil) : selectNextKeyView(nil) }
         }
         super.sendEvent(event)
@@ -369,6 +483,28 @@ private final class ReportPage: UIHostingController<ReportView> {
     }
     @objc private func closePage() { dismiss(animated: true) } // with the photo picker open, this closes only the picker
     @objc private func sendReport() { PublikReport.draft.send() }
+}
+
+/// The step with the keys of a hardware keyboard: Escape and Return do the same as "Got It".
+private final class StepPage: UIHostingController<FeedbackStep> {
+    var aside = false
+    override var canBecomeFirstResponder: Bool { true }
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        becomeFirstResponder()
+    }
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if isBeingDismissed, !aside { PublikReport.stepSeen() } // iPad: a touch outside of the card, or a swipe down
+    }
+    override var keyCommands: [UIKeyCommand]? {
+        [UIKeyCommand.inputEscape, "\r"].map {
+            let key = UIKeyCommand(input: $0, modifierFlags: [], action: #selector(ok))
+            key.wantsPriorityOverSystemBehavior = true
+            return key
+        }
+    }
+    @objc private func ok() { PublikReport.closeStep(send: false) }
 }
 
 extension ReportTarget: PHPickerViewControllerDelegate {
@@ -438,6 +574,18 @@ final class PublikReportSceneDelegate: NSObject, UIWindowSceneDelegate {
 
 // MARK: The views
 
+/// The look of the page and of the step. An app with its own design changes it here.
+private enum Look {
+    #if os(macOS)
+    static let paper = Color(.windowBackgroundColor), field = Color(.textBackgroundColor)
+    #else
+    static let paper = Color(.systemBackground), field = Color(.systemBackground)
+    #endif
+    /// The step only: the same as on the app's own first pages.
+    static let title = Font.title2.weight(.semibold), text = Font.body, strong = Font.body.weight(.semibold)
+    static let button = Font.body.weight(.semibold), buttonHeight: CGFloat = 46
+}
+
 /// The round button. In a navigation bar or a toolbar: `BugButton(bar: true)`.
 struct BugButton: View {
     #if os(macOS)
@@ -465,7 +613,7 @@ struct BugButton: View {
                 .frame(width: size, height: size)
                 .background(Circle().fill(surface).opacity(circle)).overlay(Circle().strokeBorder(ink.opacity(0.15 * circle)))
                 .frame(minWidth: touch, minHeight: touch).contentShape(Rectangle())
-                .fixedSize() // a tight column (the menu bar panel) must not squeeze it to the height of a text line
+                .fixedSize() // a tight column (a menu bar panel) must not squeeze it to the height of a text line
         }
         .buttonStyle(.plain).accessibilityLabel("Report a Bug")
         #if os(macOS)
@@ -492,10 +640,11 @@ extension View {
     @ObservedObject private var draft = PublikReport.draft
     private let header: Bool, close: () -> Void
     private let shape = RoundedRectangle(cornerRadius: 12)
+    private let paper = Look.paper, field = Look.field
     #if os(macOS)
-    private let paper = Color(.windowBackgroundColor), field = Color(.textBackgroundColor), inset: CGFloat = 0
+    private let inset: CGFloat = 0
     #else
-    private let paper = Color(.systemBackground), field = Color(.systemBackground), inset: CGFloat = 8
+    private let inset: CGFloat = 8
     #endif
 
     init(header: Bool = true, close: (() -> Void)? = nil) {
@@ -527,12 +676,12 @@ extension View {
 
     private var form: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("What went wrong?").font(.headline)
+            Text("What went wrong, or what is your idea?").font(.headline)
             TextEditor(text: Binding(get: { draft.text }, set: { draft.text = PublikReport.cut($0, ReportDraft.most) }))
-                .font(.body).noBackground().frame(height: 132).accessibilityLabel("What went wrong?")
+                .font(.body).noBackground().frame(height: 132).accessibilityLabel("What went wrong, or what is your idea?")
                 .overlay(alignment: .topLeading) {
                     if draft.text.isEmpty {
-                        Text("What did you do? What happened? What did you expect?").font(.body).foregroundColor(.secondary)
+                        Text("What did you do? What happened? What do you want to see?").font(.body).foregroundColor(.secondary)
                             .padding(.leading, 5).padding(.top, inset).allowsHitTesting(false).accessibilityHidden(true)
                     }
                 }
@@ -566,7 +715,7 @@ extension View {
             }
 
             Text("Email (optional)").font(.headline).padding(.top, 12)
-            TextField("Email (optional)", text: $draft.email, prompt: Text("We write to you when it is fixed").foregroundColor(.secondary))
+            TextField("Email (optional)", text: $draft.email, prompt: Text("We will respond to you within 24 hours").foregroundColor(.secondary))
                 .textFieldStyle(.plain).font(.body).disableAutocorrection(true).onSubmit { draft.send() }
                 .accessibilityLabel("Email (optional)") // with a prompt, iOS gives the screen reader only the prompt
                 #if !os(macOS)
@@ -590,6 +739,7 @@ extension View {
             Image(systemName: "checkmark.circle").font(.system(size: 52, weight: .light)).padding(.bottom, 8).accessibilityHidden(true)
             Text("Report sent").font(.title2.weight(.semibold))
             Text("Thank you. It is now with the people who build \(PublikReport.appName).").foregroundColor(.secondary).multilineTextAlignment(.center)
+            if !draft.email.trimmingCharacters(in: .whitespaces).isEmpty { Text("We will respond to you within 24 hours.").foregroundColor(.secondary).multilineTextAlignment(.center) }
         }
         .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -608,6 +758,60 @@ extension View {
     }
 }
 
+/// The step "Found a bug? Have an idea?". An app with its own first pages shows it as the last one, only while `PublikReport.stepDue` is true:
+/// `FeedbackStep(ok: "Continue") { send in goHome(); if send { PublikReport.present() } }`. All other apps use `.publikFeedbackStep()`.
+@MainActor struct FeedbackStep: View {
+    private let words = PublikReport.step, ok: String, close: (_ send: Bool) -> Void
+
+    init(ok: String? = nil, close: @escaping (_ send: Bool) -> Void) {
+        self.ok = ok ?? PublikReport.step.ok
+        self.close = { PublikReport.stepSeen(); close($0) }
+    }
+
+    var body: some View {
+        #if os(macOS)
+        VStack(spacing: 24) {
+            text
+            HStack(spacing: 12) { buttons }
+        }
+        .padding(24).frame(width: 440).fixedSize(horizontal: false, vertical: true).background(Look.paper)
+        #else
+        VStack(spacing: 0) {
+            GeometryReader { page in
+                ScrollView { text.padding(24).frame(maxWidth: .infinity, minHeight: page.size.height) } // it scrolls only when the text is very large
+            }
+            VStack(spacing: 10) { buttons }.padding(.horizontal, 16).padding(.vertical, 12)
+        }
+        .background(Look.paper)
+        .accessibilityAction(.escape) { close(false) }
+        #endif
+    }
+
+    private var text: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "ladybug").font(.system(size: 27)).foregroundColor(.primary).frame(width: 56, height: 56)
+                .background(Circle().fill(BugButton.plain)).overlay(Circle().strokeBorder(Color.primary.opacity(0.15))).accessibilityHidden(true)
+            Text(verbatim: words.title).font(Look.title).accessibilityAddTraits(.isHeader)
+            Text(verbatim: words.text).font(Look.text)
+            Text(verbatim: words.answer).font(Look.strong)
+        }
+        .foregroundColor(.primary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private var buttons: some View {
+        Button(words.send) { close(true) }.buttonStyle(BigButton(paper: Look.paper, second: true, font: Look.button, height: Look.buttonHeight))
+        Button(ok) { close(false) }.buttonStyle(BigButton(paper: Look.paper, font: Look.button, height: Look.buttonHeight)).keyboardShortcut(.defaultAction)
+    }
+}
+
+extension View {
+    /// Shows the step "Found a bug? Have an idea?" one time for each install. Put it on the first main page after the sign-in.
+    /// `ready` is false while a task runs or a page of the app is about to open. A sheet, an alert or a full-screen page: the step waits by itself.
+    func publikFeedbackStep(ready: Bool = true) -> some View {
+        task(id: ready) { if ready { await PublikReport.waitForStep { PublikReport.openStep() } } }
+    }
+}
+
 private extension View {
     /// The text editor has a background of its own. It shows as a second box when `field` has another color.
     @ViewBuilder func noBackground() -> some View {
@@ -617,8 +821,10 @@ private extension View {
 
 private struct BigButton: ButtonStyle {
     let paper: Color
+    var second = false, font = Font.body.weight(.semibold), height: CGFloat = 46
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.body.weight(.semibold)).foregroundColor(paper).frame(maxWidth: .infinity, minHeight: 46)
-            .background(Capsule().fill(Color.primary)).contentShape(Capsule()).opacity(configuration.isPressed ? 0.7 : 1)
+        configuration.label.font(font).foregroundColor(second ? .primary : paper).frame(maxWidth: .infinity, minHeight: height)
+            .background(Capsule().fill(second ? paper : Color.primary)).overlay(Capsule().strokeBorder(Color.primary.opacity(second ? 0.35 : 0)))
+            .contentShape(Capsule()).opacity(configuration.isPressed ? 0.7 : 1)
     }
 }

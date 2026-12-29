@@ -50,7 +50,7 @@ targets:
         PublikAppToken: "$(PUBLIK_APP_TOKEN)"
     settings:
       base:
-        MARKETING_VERSION: "0.1.7"
+        MARKETING_VERSION: "0.1.8"
         CURRENT_PROJECT_VERSION: "1"
         ENABLE_HARDENED_RUNTIME: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

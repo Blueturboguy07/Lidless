@@ -3,12 +3,15 @@ import SwiftUI
 /// First-run setup walkthrough. Explains what Lidless does and walks the user
 /// through the one optional system step — installing the background helper —
 /// then hands off to the menu bar. Surfaces existing `AppState` flows only; it
-/// introduces no new permission logic.
+/// introduces no new permission logic. The last page shows where the bug button
+/// is, one time for each install (Sources/Lidless/PublikReport.swift).
 struct OnboardingView: View {
     @EnvironmentObject var state: AppState
     @State private var step = 0
 
-    private let lastStep = 3
+    /// The page "You're all set", and after it the page about the bug button until the person has seen it.
+    private let doneStepIndex = 3
+    private var lastStep: Int { PublikReport.stepDue ? doneStepIndex + 1 : doneStepIndex }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -35,7 +38,8 @@ struct OnboardingView: View {
         case 0:  welcomeStep
         case 1:  howItWorksStep
         case 2:  helperStep
-        default: doneStep
+        case doneStepIndex: doneStep
+        default: feedbackStep
         }
     }
 
@@ -145,6 +149,47 @@ struct OnboardingView: View {
         }
     }
 
+    /// "Found a bug? Have an idea?" The words come from the module; the real button is at the top right of this window.
+    private var feedbackStep: some View {
+        let words = PublikReport.step
+        return VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 12) {
+                Image(systemName: "ladybug")
+                    .font(.system(size: 27))
+                    .frame(width: 56, height: 56)
+                    .background(Circle().fill(BugButton.plain))
+                    .overlay(Circle().strokeBorder(Color.primary.opacity(0.15)))
+                    .accessibilityHidden(true)
+                Text(words.title)
+                    .font(.title.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+            }
+            Text(words.text)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(words.answer)
+                .font(.callout.weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
+            Button(words.send) { finish(sendFeedback: true) }
+        }
+        // Every way to close the window here counts as seen, the red button too.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
+            if (note.object as? NSWindow)?.title == OnboardingController.title { feedbackSeen() }
+        }
+    }
+
+    private func feedbackSeen() {
+        PublikReport.stepSeen()
+        step = doneStepIndex // the setup guide in Settings opens this window again
+    }
+
+    private func finish(sendFeedback: Bool = false) {
+        if step > doneStepIndex { feedbackSeen() }
+        state.completeOnboarding()
+        if sendFeedback { PublikReport.present() }
+    }
+
     // MARK: Footer
 
     private var footer: some View {
@@ -167,9 +212,9 @@ struct OnboardingView: View {
 
             Spacer()
 
-            Button(step == lastStep ? "Done" : "Continue") {
-                if step == lastStep {
-                    state.completeOnboarding()
+            Button(step < lastStep ? "Continue" : step > doneStepIndex ? PublikReport.step.ok : "Done") {
+                if step >= lastStep {
+                    finish()
                 } else {
                     withAnimation { step += 1 }
                 }

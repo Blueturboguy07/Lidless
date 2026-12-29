@@ -16,7 +16,7 @@ protocol PublikGateUI: Sendable {
 
 enum Publik {
     static let appSlug = "lidless"
-    static let appVersion = "0.1.7"
+    static let appVersion = "0.1.8"
     /// false: the app calls no model. It still signs in and counts users; it skips the plan screen.
     static let usesAI = false
     static let origin = ProcessInfo.processInfo.environment["PUBLIK_ORIGIN"] ?? "https://publikhq.com" // PUBLIK_ORIGIN: tests only
