@@ -34,8 +34,13 @@ import XCTest
         let step = try XCTUnwrap(card())
         XCTAssertEqual(step.frame.width, 440)
         XCTAssertNil(step.sheetParent)
-        step.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: step.windowNumber,
-                                                      context: nil, characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53)))
+        func escape(at time: TimeInterval) throws {
+            step.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: time, windowNumber: step.windowNumber,
+                                                          context: nil, characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53)))
+        }
+        try escape(at: 0) // a key from before the card is for the app
+        XCTAssertNotNil(card())
+        try escape(at: ProcessInfo.processInfo.systemUptime + 1)
         XCTAssertNil(card())
         XCTAssertTrue(UserDefaults.standard.bool(forKey: key))
 
