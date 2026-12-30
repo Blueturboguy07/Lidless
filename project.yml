@@ -137,6 +137,10 @@ targets:
       # listing slug are covered here too.
       - Sources/Lidless/Publik.swift
       - Sources/Lidless/PublikReport.swift
+    # The real update window, for the test of the card that must wait for it.
+    dependencies:
+      - package: Sparkle
+        product: Sparkle
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.publikhq.lidlessTests

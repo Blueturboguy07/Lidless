@@ -1,3 +1,4 @@
+import Sparkle
 import XCTest
 
 /// The bug report page (Sources/Lidless/PublikReport.swift). Nothing here touches the network.
@@ -22,6 +23,7 @@ import XCTest
     }
 
     /// "Found a bug? Have an idea?" is a card of its own over the menu bar panel. Escape closes it, and it does not come again.
+    /// It waits while a window of the updater is open. One test for all of this: a closed card stays closed until the process ends.
     func testTheFeedbackStepShowsOneTime() async throws {
         _ = NSApplication.shared
         let key = "publik-feedback-step"
@@ -29,7 +31,13 @@ import XCTest
         defer { UserDefaults.standard.removeObject(forKey: key) }
         func card() -> NSWindow? { NSApp.windows.first { $0.title == "Found a bug? Have an idea?" && $0.isVisible } }
 
+        let updater = SPUStandardUserDriver(hostBundle: .main, delegate: nil)
+        updater.showUserInitiatedUpdateCheck {} // "Checking for updates…"
+        XCTAssertTrue(NSApp.windows.contains { $0.isVisible && $0.windowController != nil })
         PublikReport.showStepOnce(in: nil)
+        try await Task.sleep(nanoseconds: 4_000_000_000)
+        XCTAssertNil(card())
+        updater.dismissUpdateInstallation()
         for _ in 0..<50 where card() == nil { try await Task.sleep(nanoseconds: 100_000_000) }
         let step = try XCTUnwrap(card())
         XCTAssertEqual(step.frame.width, 440)
