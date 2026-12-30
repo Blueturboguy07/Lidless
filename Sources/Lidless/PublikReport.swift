@@ -213,6 +213,12 @@ import PhotosUI
         // The new window is 1 x 28 until SwiftUI lays it out. Without the real size it is not in the center.
         if let view = page.contentView { page.setContentSize(view.fittingSize) }
         page.center()
+        // The open panel of a menu bar app stays over this window: put the window beside it, on the side with more room.
+        if let panel = NSApp.windows.first(where: { $0.isVisible && $0.level > page.level && $0.frame.height > 100 && $0.frame.intersects(page.frame) }),
+           let room = panel.screen?.visibleFrame {
+            let left = panel.frame.minX - room.minX >= room.maxX - panel.frame.maxX
+            page.setFrameOrigin(NSPoint(x: left ? max(room.minX + 8, panel.frame.minX - page.frame.width - 16) : min(room.maxX - page.frame.width - 8, panel.frame.maxX + 16), y: page.frame.minY))
+        }
         page.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         page.orderFrontRegardless()
         page.makeKeyAndOrderFront(nil)
@@ -554,7 +560,7 @@ private final class StepPage: UIHostingController<FeedbackStep> {
         [UIKeyCommand.inputEscape, "\r"].map {
             let key = UIKeyCommand(input: $0, modifierFlags: [], action: #selector(ok))
             key.wantsPriorityOverSystemBehavior = true
-            if #available(iOS 16, *) { key.repeatBehavior = .nonRepeatable } // a key that is still down is for the app
+            if #available(iOS 26, *) { key.repeatBehavior = .nonRepeatable } // a key that is still down is for the app. The header of Apple has no version for it: iOS 18 crashes
             return key
         }
     }
