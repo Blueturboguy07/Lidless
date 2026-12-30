@@ -173,6 +173,8 @@ struct OnboardingView: View {
                 .fixedSize(horizontal: false, vertical: true)
             Button(words.send) { finish(sendFeedback: true) }
         }
+        // Escape is "Got It" on this page, as on the card of the module.
+        .background(Button("") { finish() }.keyboardShortcut(.cancelAction).focusable(false).opacity(0).accessibilityHidden(true))
         // Every way to close the window here counts as seen, the red button too.
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
             if (note.object as? NSWindow)?.title == OnboardingController.title { feedbackSeen() }

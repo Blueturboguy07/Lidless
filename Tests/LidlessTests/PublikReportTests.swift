@@ -1,3 +1,4 @@
+import Sparkle
 import XCTest
 
 /// The bug report page (Sources/Lidless/PublikReport.swift). Nothing here touches the network.
@@ -46,6 +47,26 @@ import XCTest
 
         PublikReport.showStepOnce(in: nil)
         try await Task.sleep(nanoseconds: 1_500_000_000)
+        XCTAssertNil(card())
+    }
+
+    /// The card waits while a window of the updater is open.
+    func testTheFeedbackStepWaitsForTheUpdateWindow() async throws {
+        _ = NSApplication.shared
+        let key = "publik-feedback-step"
+        UserDefaults.standard.removeObject(forKey: key)
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        func card() -> NSWindow? { NSApp.windows.first { $0.title == "Found a bug? Have an idea?" && $0.isVisible } }
+
+        let updater = SPUStandardUserDriver(hostBundle: .main, delegate: nil)
+        updater.showUserInitiatedUpdateCheck {} // "Checking for updates…"
+        PublikReport.showStepOnce(in: nil)
+        try await Task.sleep(nanoseconds: 4_000_000_000)
+        XCTAssertNil(card())
+        updater.dismissUpdateInstallation()
+        for _ in 0..<50 where card() == nil { try await Task.sleep(nanoseconds: 100_000_000) }
+        try XCTUnwrap(card()).sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime + 1,
+                                                                      windowNumber: 0, context: nil, characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53)))
         XCTAssertNil(card())
     }
 }

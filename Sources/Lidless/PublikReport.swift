@@ -243,9 +243,10 @@ import PhotosUI
     /// The step for an AppKit app, one time: call it when the app has shown its first main window. It waits until the window is in front, has no sheet,
     /// and the person does nothing.
     /// A menu bar app gives nil when its panel opens: the step is a window of its own. A SwiftUI app uses `.publikFeedbackStep()`.
-    static func showStepOnce(in window: NSWindow?) {
+    /// `ready` gives false while a task of the app runs: the step waits.
+    static func showStepOnce(in window: NSWindow?, ready: @escaping () -> Bool = { true }) {
         let none = window == nil
-        Task { [weak window] in await waitForStep { none || window != nil ? openStep(on: window) : nil } }
+        Task { [weak window] in await waitForStep { none || window != nil ? ready() && openStep(on: window) : nil } }
     }
 
     /// The front window of a SwiftUI app, or nil for a menu bar app. An app with a Dock icon and no window on the screen waits for its window.
@@ -254,7 +255,7 @@ import PhotosUI
         return parent == nil && NSApp.activationPolicy() == .regular ? false : openStep(on: parent)
     }
     private static func openStep(on parent: NSWindow?) -> Bool {
-        if stepPage != nil || window?.isVisible == true || NSApp.modalWindow != nil || !isQuiet(parent) { return false }
+        if stepPage != nil || window?.isVisible == true || NSApp.modalWindow != nil || updateIsOpen || !isQuiet(parent) { return false }
         if let parent, !parent.isVisible || !parent.isKeyWindow || parent.attachedSheet != nil { return false }
         let page = ReportWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
         let view = StepBox(rootView: FeedbackStep { closeStep(send: $0) })
@@ -283,6 +284,10 @@ import PhotosUI
             return nil
         }
         return true
+    }
+    /// A window of the updater (Sparkle) is open. The step waits, and it does not open on that window.
+    private static var updateIsOpen: Bool {
+        NSApp.windows.contains { $0.isVisible && $0.windowController.flatMap { Bundle(for: type(of: $0)).bundleIdentifier }?.hasPrefix("org.sparkle-project") == true }
     }
     private static var ears: Any?, touched = 0.0, typed = 0.0
     /// False while a menu is open or a mouse button is down, and in the second after a key, a click or a scroll in this app (5 seconds after a key in a text):
