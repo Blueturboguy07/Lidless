@@ -267,6 +267,21 @@ final class AppState: ObservableObject {
         onboarding.close()
     }
 
+    /// "Found a bug? Have an idea?" for a person who has Lidless already: one time, a card of its own, while the menu
+    /// is open. It waits for the sign-in and until no other window of Lidless (setup, settings, an update, a report) is up.
+    func showFeedbackStepOnce() async {
+        while PublikReport.stepDue {
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            if Task.isCancelled { return }
+            let isBusy = NSApp.windows.contains {
+                $0.isVisible && $0.styleMask.contains(.titled) && !MenuBarExtraPanel.isPanelWindow(className: $0.className)
+            }
+            if publikSignedIn, !isBusy {
+                return PublikReport.showStepOnce(in: nil)
+            }
+        }
+    }
+
     // MARK: Settings
 
     /// Present the Settings window from the menu-bar popover.
