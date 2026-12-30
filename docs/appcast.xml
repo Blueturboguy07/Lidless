@@ -3,12 +3,12 @@
     <channel>
         <title>Lidless</title>
         <item>
-            <title>0.1.8</title>
-            <pubDate>Tue, 29 Dec 2026 21:05:56 -0800</pubDate>
-            <sparkle:version>89</sparkle:version>
-            <sparkle:shortVersionString>0.1.8</sparkle:shortVersionString>
+            <title>0.1.9</title>
+            <pubDate>Wed, 30 Dec 2026 05:31:36 -0800</pubDate>
+            <sparkle:version>93</sparkle:version>
+            <sparkle:shortVersionString>0.1.9</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-            <enclosure url="https://github.com/Blueturboguy07/Lidless/releases/latest/download/Lidless-0.1.8.dmg" length="4029835" type="application/octet-stream" sparkle:edSignature="mKMJCerm37oveXJCgkEohgjQu+bbjdw0Tu3S0rxW69z7tZ+xgXll76/jTh1jolJeMiTrji67uQAWErruNN8DAw=="/>
+            <enclosure url="https://github.com/Blueturboguy07/Lidless/releases/latest/download/Lidless-0.1.9.dmg" length="4032751" type="application/octet-stream" sparkle:edSignature="8SlV+3xM2VOQYpphezq/lQ8KR3rGDNlvXUijzai7CZpd1yYFJjrPrROO3b2/el1HBn6zyHDhIgN5apbqxC5rAQ=="/>
         </item>
     </channel>
 </rss>
